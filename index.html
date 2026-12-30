@@ -36,7 +36,7 @@ thead.nur-vorlesen{display:block}
 .kopf .knopf{transition:opacity .2s,visibility .2s,background .2s}.kopf .weg{opacity:0;visibility:hidden}
 .knopf.klein{min-height:44px;padding:.55rem 1.1rem;font-size:1rem}
 .knopf-linie{background:none;color:var(--text);border-color:var(--grau)}.knopf-linie:hover{background:var(--text);color:#111}
-button:disabled{opacity:.5}
+button:disabled,button[aria-disabled=true]{opacity:.5}
 
 /* Kopf */
 .kopf{position:sticky;top:0;z-index:10;background:var(--schwarz)}
@@ -424,18 +424,20 @@ const ruhig = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wisch = $('.wischen');
 if (wisch) {
   const li = [...wisch.children], name = $('.galerie-name strong'), [zur, vor] = [$('[data-zurueck]'), $('[data-weiter]')], halt = $('[data-halt]'), vorlage = $('[data-vorlage]');
-  let nr = -1, angehalten = ruhig, sichtbar = false;
+  let nr = -1, ziel = null, angehalten = ruhig, sichtbar = false;
   const mitte = e => e.offsetLeft - wisch.offsetLeft + e.offsetWidth / 2;
   const film = i => $('video', li[i]);
   const spiele = () => { li.forEach((e, i) => { const v = film(i); if (v) i === nr && sichtbar && !angehalten ? v.play().catch(() => {}) : v.pause(); }); li.forEach((e, i) => e.classList.toggle('steht', i === nr && !!film(i) && angehalten)); halt.hidden = !film(nr); halt.textContent = angehalten ? 'Video abspielen' : 'Video anhalten'; };
-  const zeige = i => { if (i === nr) return; nr = i; li.forEach((e, k) => e.classList.toggle('vorn', k === i)); name.textContent = li[i].dataset.name; zur.disabled = !i; vor.disabled = i === li.length - 1; vorlage.dataset.vorlage = li[i].dataset.name; spiele(); };
+  const zeige = i => { if (i === nr) return; nr = i; li.forEach((e, k) => e.classList.toggle('vorn', k === i)); name.textContent = li[i].dataset.name; const f = document.activeElement; zur.disabled = !i; vor.disabled = i === li.length - 1; if (f?.disabled) (f === vor ? zur : vor).focus(); vorlage.dataset.vorlage = li[i].dataset.name; spiele(); };
   const naechste = () => { const m = wisch.scrollLeft + wisch.clientWidth / 2; zeige(li.reduce((b, e, i) => Math.abs(mitte(e) - m) < Math.abs(mitte(li[b]) - m) ? i : b, 0)); };
-  const geh = (i, sanft = !ruhig) => { i = Math.max(0, Math.min(li.length - 1, i)); wisch.scrollTo({ left: mitte(li[i]) - wisch.clientWidth / 2, behavior: sanft ? 'smooth' : 'instant' }); };
+  const geh = (i, sanft = !ruhig) => { i = ziel = Math.max(0, Math.min(li.length - 1, i)); wisch.scrollTo({ left: mitte(li[i]) - wisch.clientWidth / 2, behavior: sanft ? 'smooth' : 'instant' }); };
   $$('video', wisch).forEach(v => { v.controls = false; });
   let warte; wisch.addEventListener('scroll', () => { cancelAnimationFrame(warte); warte = requestAnimationFrame(naechste); }, { passive: true });
   wisch.addEventListener('click', e => { const i = li.indexOf(e.target.closest('li')); if (i < 0) return; if (i !== nr) geh(i); else if (film(i)) { angehalten = !angehalten; spiele(); } });
-  wisch.addEventListener('keydown', e => { const r = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (r) { e.preventDefault(); geh(nr + r); } });
-  zur.addEventListener('click', () => geh(nr - 1)); vor.addEventListener('click', () => geh(nr + 1));
+  wisch.addEventListener('keydown', e => { const r = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (r) { e.preventDefault(); geh((ziel ?? nr) + r); } });
+  // Schnell hintereinander gedrückt zählt vom Ziel aus, nicht vom Bild, das gerade vorbeiscrollt. Wer selbst wischt, setzt neu.
+  for (const t of ['pointerdown', 'wheel']) wisch.addEventListener(t, () => { ziel = null; }, { passive: true });
+  zur.addEventListener('click', () => geh((ziel ?? nr) - 1)); vor.addEventListener('click', () => geh((ziel ?? nr) + 1));
   halt.addEventListener('click', () => { angehalten = !angehalten; spiele(); });
   new IntersectionObserver(([e]) => { sichtbar = e.isIntersecting; spiele(); }, { threshold: .35 }).observe(wisch);
   // Am breiten Schirm in der Reihe beginnen, damit links und rechts etwas steht
@@ -477,8 +479,10 @@ if (anzeigen.length) {
 const form = $('#formular');
 form?.addEventListener('submit', async e => {
   e.preventDefault();
+  // Knopf nicht deaktivieren, sonst fällt der Tastaturfokus auf die Seite zurück
   const m = $('.meldung', form), b = $('button', form);
-  b.disabled = true; m.textContent = 'Wird gesendet …';
+  if (b.getAttribute('aria-disabled') === 'true') return;
+  b.setAttribute('aria-disabled', 'true'); m.textContent = 'Wird gesendet …';
   try {
     const r = await fetch(form.action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), messung: window.ekrMessung?.stand() }) });
     const d = await r.json().catch(() => ({}));
@@ -487,7 +491,7 @@ form?.addEventListener('submit', async e => {
   } catch (f) {
     m.textContent = f instanceof TypeError || !f.message ? 'Das hat nicht geklappt. Ruf uns an: +43 664 451 60 15.' : f.message;
   }
-  b.disabled = false;
+  b.removeAttribute('aria-disabled');
 });
 
 /* Licht im Laden: geht an, sobald der Salon im Bild ist. Schalter für alle, die spielen wollen. */
@@ -579,12 +583,12 @@ if (wz) (async () => {
       anfrage ? el('p', { class: 'b-fix' }, 'Du fragst an, wir bestätigen per E-Mail. Erst dann ist der Termin fix.') : null, el('p', { class: 'b-storno' }, 'Passt’s doch nicht? Bitte mindestens 24 Stunden vorher absagen.'), knopf, m,
       el('p', { class: 'leise' }, 'Was mit deinen Daten passiert: ', el('a', { class: 'link', href: 'datenschutz.html#termin' }, 'Datenschutzerklärung'), '.'));
     async function senden(e) {
-      e.preventDefault(); if (z.sendet) return; z.sendet = true; knopf.disabled = true; m.textContent = 'Wird gesendet …'; z.w = Object.fromEntries(new FormData(fo));
+      e.preventDefault(); if (z.sendet) return; z.sendet = true; knopf.setAttribute('aria-disabled', 'true'); m.textContent = 'Wird gesendet …'; z.w = Object.fromEntries(new FormData(fo));
       // Was gesendet wird, steht fest: Bis zur Antwort ist die Auswahl gesperrt.
       const s = { l: z.l, tag: z.tag, von: z.von, farbe: z.farbe }, notiz = [z.vorlage && `Vorlage: ${z.vorlage}`, z.w.notiz].filter(Boolean).join('. ');
       [...wz.children].forEach(k => { if (!k.contains(fo)) k.inert = true; });
       try { const r = await hole('/api/termin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...z.w, notiz, farbe: s.farbe, leistung: s.l.id, mitarbeiter: z.m, datum: s.tag, von: s.von, herkunft: woher, messung: window.ekrMessung?.stand() }) }); if (!r.ok || !r.modus) throw new Error('Die Antwort kam nicht sauber an. Ob es geklappt hat, sagen wir dir am Telefon: +43 664 451 60 15.'); window.ekrMessung?.melde('termin', { id: r.ereignis, wert: s.l.preis, name: s.l.name }); fertig(r, s); }
-      catch (x) { z.sendet = false; [...wz.children].forEach(k => { k.inert = false; }); if (x.code === 409) { z.von = null; z.hinweis = x.message; await ladeFrei(); const h = wz.querySelector('.b-slots .meldung') || wz.querySelector('.b-tag-titel'); h?.focus({ preventScroll: true }); h?.scrollIntoView({ block: 'center', behavior: sanft }); z.hinweis = ''; } else { knopf.disabled = false; m.textContent = x.message; } }
+      catch (x) { z.sendet = false; [...wz.children].forEach(k => { k.inert = false; }); if (x.code === 409) { z.von = null; z.hinweis = x.message; await ladeFrei(); const h = wz.querySelector('.b-slots .meldung') || wz.querySelector('.b-tag-titel'); h?.focus({ preventScroll: true }); h?.scrollIntoView({ block: 'center', behavior: sanft }); z.hinweis = ''; } else { knopf.removeAttribute('aria-disabled'); m.textContent = x.message; } }
     }
     return fo;
   }
@@ -611,7 +615,8 @@ if (wz) (async () => {
       ...(schritt === 2 ? [el('div', { class: 'b-teil' }, el('h3', { class: 'b-daten', tabindex: -1 }, 'Deine Daten'), formular())] : []),
       );
     const st = wz.querySelector('.b-streifen'); if (st) { st.scrollLeft = links; const g = st.querySelector('[aria-pressed=true]'); if (g && (g.offsetLeft < st.scrollLeft || g.offsetLeft + g.offsetWidth > st.scrollLeft + st.clientWidth)) st.scrollLeft = g.offsetLeft - 8; }
-    if (fokus) wz.querySelector(`[data-f="${CSS.escape(fokus)}"]`)?.focus({ preventScroll: true });
+    // Ist der Knopf mit dem Fokus jetzt gesperrt (letzter Monat), übernimmt der andere Pfeil
+    let ziel = fokus && wz.querySelector(`[data-f="${CSS.escape(fokus)}"]`); if (ziel?.disabled) ziel = wz.querySelector('.b-pfeil:not(:disabled)'); ziel?.focus({ preventScroll: true });
   }
   uebernimm = () => {
     if (z.sendet || wz.querySelector('.b-fertig')) return;
